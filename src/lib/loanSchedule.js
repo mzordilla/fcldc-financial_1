@@ -20,9 +20,12 @@ export function loanTermLabel(loan) {
 }
 
 // Builds one report row: the monthly principal/interest schedule plus the summary columns.
-export function buildLoanRow(loan, months, payments, startOverride, paidMonths) {
+// The outstanding amount is the balance today, so only months after the current one reduce it.
+export function buildLoanRow(loan, months, payments, startOverride, thisMonth) {
   const monthlyRate = (loan.interest_rate || 0) / 100 / 12;
   const outstanding = startOverride !== undefined ? Number(startOverride) || 0 : getLoanBalance(loan);
+  const maturityMonth = loan.type === "credit_line" ? "" : (loan.due_date || "").slice(0, 7);
+  const paidMonths = months.filter((m) => m <= thisMonth);
   let running = outstanding;
   const schedule = {};
 
@@ -32,16 +35,10 @@ export function buildLoanRow(loan, months, payments, startOverride, paidMonths) 
     const beginningBalance = running;
     const interestComponent = existing?.interest_component ?? Math.round(beginningBalance * monthlyRate);
     const principalComponent = Math.max(0, (existing?.actual_amount ?? expected) - interestComponent);
-    const endingBalance = Math.max(0, beginningBalance - principalComponent);
-    schedule[month] = {
-      existing,
-      expected,
-      interestComponent,
-      principalComponent,
-      endingBalance,
-      closed: beginningBalance <= 0 && !existing,
-    };
-    running = endingBalance;
+    const hasAmount = existing && (interestComponent || principalComponent);
+    const closed = !hasAmount && (beginningBalance <= 0 || (maturityMonth && month > maturityMonth));
+    if (month > thisMonth && !closed) running = Math.max(0, beginningBalance - principalComponent);
+    schedule[month] = { existing, expected, interestComponent, principalComponent, endingBalance: running, closed };
   });
 
   const sum = (list, key) => list.reduce((s, m) => s + (schedule[m].closed ? 0 : schedule[m][key]), 0);

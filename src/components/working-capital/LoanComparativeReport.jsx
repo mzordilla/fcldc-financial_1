@@ -58,7 +58,7 @@ export default function LoanComparativeReport({ items }) {
 
   if (activeLoans.length === 0) return null;
 
-  const rows = activeLoans.map((loan) => buildLoanRow(loan, months, payments, startBalances[loan.id], paidMonths));
+  const rows = activeLoans.map((loan) => buildLoanRow(loan, months, payments, startBalances[loan.id], thisMonth));
   const groups = loanGroups
     .map((g) => ({ ...g, rows: rows.filter((r) => r.loan.type === g.type) }))
     .filter((g) => g.rows.length > 0);
