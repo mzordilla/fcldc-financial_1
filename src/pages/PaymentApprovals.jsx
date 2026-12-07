@@ -22,6 +22,7 @@ import ApprovalHistoryLog from "../components/approvals/ApprovalHistoryLog";
 import SupplierGroupedRequests from "../components/payment/SupplierGroupedRequests";
 import SupplierGroupedPOs from "../components/payment/SupplierGroupedPOs";
 import CheckWriterWorkspace from "@/components/check-writer/CheckWriterWorkspace";
+import { syncPayableSupplier } from "@/lib/syncPayableSupplier";
 import { seedBalanceSheetAccounts, validatePostingAccount, findAccount, BS_ACCOUNT_NAMES } from "@/lib/balanceSheetAccounts";
 
 const statusStyles = {
@@ -251,8 +252,17 @@ export default function PaymentApprovals() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.PaymentRequest.update(id, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["payment_requests"] }),
+    mutationFn: async ({ id, data }) => {
+      const before = requests.find((r) => r.id === id) || await base44.entities.PaymentRequest.get(id);
+      const updated = await base44.entities.PaymentRequest.update(id, data);
+      if (data.payee !== undefined) await syncPayableSupplier(before, data.payee);
+      return updated;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["payment_requests"] });
+      ["payables_for_po_check", "payablesAgingSummary", "payablesPaid", "payablesLinkCheck", "payablesSupplier", "payment_requests_for_payables"]
+        .forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+    },
   });
 
   const deleteMutation = useMutation({
