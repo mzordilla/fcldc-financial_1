@@ -90,6 +90,9 @@ export default function BillingApprovalDialog({ open, onOpenChange, billingCycle
             {billingCycle.retention_rate > 0 && (
               <p className="text-xs text-chart-3">Retention ({billingCycle.retention_rate}%): -₱{(billingCycle.retention_amount || 0).toLocaleString()}</p>
             )}
+            {billingCycle.retention_release > 0 && (
+              <p className="text-xs text-primary">Retention receivable billed: +₱{billingCycle.retention_release.toLocaleString()} (income already recognized)</p>
+            )}
             {billingCycle.down_payment_deduction > 0 && (
               <p className="text-xs text-primary">Advance payment applied to receivable: -₱{billingCycle.down_payment_deduction.toLocaleString()}</p>
             )}

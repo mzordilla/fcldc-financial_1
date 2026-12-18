@@ -101,7 +101,8 @@ export default function BillingCycles() {
       updateData.receivable_id = receivable.id;
 
       // 2. Immediately recognize income in P&L (accrual basis — full gross billing, since retention held is part of income earned on this billing)
-      await base44.entities.Transaction.create({
+      // Retention billed was already recognized as income when it was withheld, so a retention-only billing adds no income.
+      if (grossBillingAmount > 0) await base44.entities.Transaction.create({
         description: `Income recognized — ${bc.client_name}${bc.billing_number ? ` (${bc.billing_number})` : ""}${bc.period_label ? ` · ${bc.period_label}` : ""}`,
         amount: grossBillingAmount,
         type: "income",

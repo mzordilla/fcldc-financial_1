@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2 } from "lucide-react";
+import RetentionReleaseField from "./RetentionReleaseField";
 
 const defaultForm = {
   billing_number: "",
@@ -23,6 +24,7 @@ const defaultForm = {
   additive_rows: [],
   deductive_rows: [],
   retention_rate: "",
+  retention_release: "",
   down_payment: "",
   recoupment: "",
   due_date: "",
@@ -171,9 +173,11 @@ function calcTotals(form) {
   const totalAdditives = (form.additive_rows || []).reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
   const totalDeductives = (form.deductive_rows || []).reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
 
-  const net = grossBilling - retentionAmt - dpDeduction + totalAdditives - totalDeductives - recoupment;
+  const retentionRelease = parseFloat(form.retention_release) || 0;
+  const net = grossBilling - retentionAmt - dpDeduction + totalAdditives - totalDeductives - recoupment + retentionRelease;
 
   return {
+    retentionRelease,
     adjustedContract,
     coNet,
     mainBilling,
@@ -242,6 +246,7 @@ export default function BillingCycleFormDialog({ open, onOpenChange, title, init
       billing_amount: calc.grossBilling,
       retention_rate: parseFloat(form.retention_rate) || 0,
       retention_amount: calc.retentionAmt,
+      retention_release: calc.retentionRelease,
       down_payment: parseFloat(form.down_payment) || 0,
       down_payment_deduction: calc.dpDeduction,
       recoupment: calc.recoupment,
@@ -340,6 +345,13 @@ export default function BillingCycleFormDialog({ open, onOpenChange, title, init
             <Input type="number" step="0.01" min="0" placeholder="0.00 — leave blank if none" value={form.recoupment} onChange={e => set("recoupment", e.target.value)} />
             <p className="text-xs text-muted-foreground">Direct deduction this cycle for advance recovery or other recoupments.</p>
           </div>
+
+          <RetentionReleaseField
+            projectName={form.project_name}
+            currentId={initialData?.id}
+            value={form.retention_release ?? ""}
+            onChange={(v) => set("retention_release", v)}
+          />
 
           {/* Divider */}
           <hr className="border-border" />
@@ -444,6 +456,12 @@ export default function BillingCycleFormDialog({ open, onOpenChange, title, init
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">- Recoupment</span>
                   <span className="text-destructive font-medium">-₱{fmt(calc.recoupment)}</span>
+                </div>
+              )}
+              {calc.retentionRelease > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">+ Retention Receivable Billed</span>
+                  <span className="text-primary font-medium">+₱{fmt(calc.retentionRelease)}</span>
                 </div>
               )}
               <div className="flex justify-between border-t border-border pt-2 mt-1">

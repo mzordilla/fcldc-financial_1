@@ -131,6 +131,11 @@
       "default": 0,
       "description": "Retention amount withheld"
     },
+    "retention_release": {
+      "type": "number",
+      "default": 0,
+      "description": "Previously withheld retention billed to the client this cycle; added to the net billing but not recognized as income again"
+    },
     "down_payment": {
       "type": "number",
       "default": 0,
@@ -148,7 +153,7 @@
     },
     "net_billing_amount": {
       "type": "number",
-      "description": "Net amount after all additions, deductions, retention, down payment, and recoupment"
+      "description": "Net amount after all additions, deductions, retention, retention billed, down payment, and recoupment"
     },
     "due_date": {
       "type": "string",
