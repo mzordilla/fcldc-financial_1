@@ -3,12 +3,16 @@ import { format } from "date-fns";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+
+const money = (n) => `₱${(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 
 export default function DepositUndepositedDialog({ open, onOpenChange, receivables, advances = [], bankAccounts, onDone }) {
   const [bankAccountId, setBankAccountId] = useState("");
   const [selected, setSelected] = useState({});
+  const [amounts, setAmounts] = useState({});
   const [saving, setSaving] = useState(false);
 
   // Flatten all undeposited payment_history entries across receivables
@@ -41,35 +45,87 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
     return list;
   }, [receivables, advances]);
 
+  const depositOf = (e) => Math.min(parseFloat(amounts[e.key]) || 0, e.amount || 0);
   const selectedEntries = entries.filter((e) => selected[e.key]);
-  const totalSelected = selectedEntries.reduce((s, e) => s + e.amount, 0);
+  const totalSelected = selectedEntries.reduce((s, e) => s + depositOf(e), 0);
 
-  const toggle = (key) => setSelected((s) => ({ ...s, [key]: !s[key] }));
+  const toggle = (e) => {
+    const isOn = !!selected[e.key];
+    setSelected((s) => {
+      const next = { ...s };
+      if (isOn) delete next[e.key]; else next[e.key] = true;
+      return next;
+    });
+    setAmounts((prev) => {
+      const next = { ...prev };
+      if (isOn) delete next[e.key]; else next[e.key] = String(e.amount || 0);
+      return next;
+    });
+  };
+
+  const setAmount = (e, value) => {
+    const n = parseFloat(value);
+    const capped = value === "" ? "" : String(Math.max(0, Math.min(n || 0, e.amount || 0)));
+    setAmounts((prev) => ({ ...prev, [e.key]: capped }));
+  };
+
   const toggleAll = () => {
     if (selectedEntries.length === entries.length) {
       setSelected({});
+      setAmounts({});
     } else {
       const all = {};
-      entries.forEach((e) => { all[e.key] = true; });
+      const allAmounts = {};
+      entries.forEach((e) => { all[e.key] = true; allAmounts[e.key] = String(e.amount || 0); });
       setSelected(all);
+      setAmounts(allAmounts);
     }
   };
 
   const handleSubmit = async () => {
-    if (!bankAccountId || selectedEntries.length === 0) return;
+    if (!bankAccountId || selectedEntries.length === 0 || totalSelected <= 0) return;
     setSaving(true);
+    const today = format(new Date(), "yyyy-MM-dd");
 
-    // Group selected entries by receivable so we update each receivable once
     const byAdvance = {};
     selectedEntries.filter((e) => e.advanceId).forEach((e) => { (byAdvance[e.advanceId] ||= []).push(e); });
     for (const [advanceId, advEntries] of Object.entries(byAdvance)) {
       const adv = advances.find((a) => a.id === advanceId);
       const cols = [...(adv.collections || [])];
-      advEntries.forEach((e) => { cols[e.entryIndex] = { ...cols[e.entryIndex], bank_account_id: bankAccountId }; });
-      await base44.entities.CustomerAdvance.update(advanceId, { collections: cols });
-      for (const e of advEntries) {
-        if (e.transactionId) await base44.entities.Transaction.update(e.transactionId, { bank_account_id: bankAccountId });
+      const picked = {};
+      advEntries.forEach((e) => { picked[e.entryIndex] = e; });
+
+      const nextCols = [];
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        const e = picked[i];
+        if (!e) { nextCols.push(c); continue; }
+        const original = c.amount || 0;
+        const deposit = depositOf(e);
+
+        if (deposit >= original) {
+          nextCols.push({ ...c, bank_account_id: bankAccountId });
+          if (c.transaction_id) await base44.entities.Transaction.update(c.transaction_id, { bank_account_id: bankAccountId });
+          continue;
+        }
+
+        if (c.transaction_id) {
+          await base44.entities.Transaction.update(c.transaction_id, { amount: original - deposit, bank_account_id: "" });
+        }
+        const tx = await base44.entities.Transaction.create({
+          description: `Deposit — ${adv.client_name} (Customer advance)${c.reference ? ` · ${c.reference}` : ""}`,
+          amount: deposit,
+          type: "income",
+          category: "other",
+          chart_of_account: "Customer Advances",
+          bank_account_id: bankAccountId,
+          date: today,
+          status: "completed",
+        });
+        nextCols.push({ ...c, amount: deposit, bank_account_id: bankAccountId, transaction_id: tx.id });
+        nextCols.push({ ...c, amount: original - deposit, bank_account_id: "", transaction_id: c.transaction_id || "" });
       }
+      await base44.entities.CustomerAdvance.update(advanceId, { collections: nextCols });
     }
 
     const byReceivable = {};
@@ -80,26 +136,39 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
 
     for (const [receivableId, recEntries] of Object.entries(byReceivable)) {
       const rec = receivables.find((r) => r.id === receivableId);
-      const updatedHistory = [...(rec.payment_history || [])];
-      recEntries.forEach((e) => {
-        updatedHistory[e.entryIndex] = {
-          ...updatedHistory[e.entryIndex],
-          bank_account_id: bankAccountId,
-          undeposited: false,
-        };
-      });
-      await base44.entities.Receivable.update(receivableId, { payment_history: updatedHistory });
+      const history = rec.payment_history || [];
+      const picked = {};
+      recEntries.forEach((e) => { picked[e.entryIndex] = e; });
+
+      const nextHistory = [];
+      for (let i = 0; i < history.length; i++) {
+        const h = history[i];
+        const e = picked[i];
+        if (!e) { nextHistory.push(h); continue; }
+        const original = h.amount || 0;
+        const deposit = depositOf(e);
+
+        if (deposit >= original) {
+          nextHistory.push({ ...h, bank_account_id: bankAccountId, undeposited: false });
+          continue;
+        }
+        const note = [h.notes, "Partial deposit"].filter(Boolean).join(" · ");
+        nextHistory.push({ ...h, amount: deposit, bank_account_id: bankAccountId, undeposited: false, notes: note });
+        nextHistory.push({ ...h, amount: original - deposit, bank_account_id: "", undeposited: true });
+      }
+
+      await base44.entities.Receivable.update(receivableId, { payment_history: nextHistory });
 
       for (const e of recEntries) {
         await base44.entities.Transaction.create({
           description: `Deposit — ${e.client_name}${e.invoice_number ? ` (${e.invoice_number})` : ""}${e.reference ? ` · ${e.reference}` : ""}`,
-          amount: e.amount,
+          amount: depositOf(e),
           type: "income",
           category: "project_payment",
           project_code: e.project_code || "",
           chart_of_account: "Cash and Cash Equivalents",
           bank_account_id: bankAccountId,
-          date: format(new Date(), "yyyy-MM-dd"),
+          date: today,
           status: "completed",
         });
       }
@@ -107,6 +176,7 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
 
     setSaving(false);
     setSelected({});
+    setAmounts({});
     setBankAccountId("");
     onDone();
   };
@@ -138,27 +208,52 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
               <div className="flex items-center gap-2 px-3 py-2 bg-muted/40 border-b border-border text-xs font-semibold text-muted-foreground">
                 <Checkbox checked={selectedEntries.length === entries.length} onCheckedChange={toggleAll} />
                 <span>Select All ({entries.length})</span>
+                <span className="ml-auto font-normal normal-case">Amount to deposit</span>
               </div>
               <div className="divide-y divide-border max-h-64 overflow-y-auto">
-                {entries.map((e) => (
-                  <label key={e.key} className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-muted/20">
-                    <Checkbox checked={!!selected[e.key]} onCheckedChange={() => toggle(e.key)} />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-foreground truncate">{e.client_name}{e.invoice_number ? ` · ${e.invoice_number}` : ""}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {e.collection_date ? format(new Date(e.collection_date), "MMM d, yyyy") : "—"}
-                        {e.reference ? ` · ${e.reference}` : ""}
-                      </p>
+                {entries.map((e) => {
+                  const isOn = !!selected[e.key];
+                  const deposit = depositOf(e);
+                  return (
+                    <div key={e.key} className="px-3 py-2 text-sm hover:bg-muted/20">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox checked={isOn} onCheckedChange={() => toggle(e)} />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-foreground truncate">{e.client_name}{e.invoice_number ? ` · ${e.invoice_number}` : ""}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {e.collection_date ? format(new Date(e.collection_date), "MMM d, yyyy") : "—"}
+                            {e.reference ? ` · ${e.reference}` : ""}
+                          </p>
+                        </div>
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">{money(e.amount)}</span>
+                      </label>
+                      {isOn && (
+                        <div className="flex items-center gap-2 mt-1.5 pl-6">
+                          <Input
+                            type="number"
+                            min="0"
+                            max={e.amount}
+                            step="0.01"
+                            className="h-8 w-32 text-right"
+                            value={amounts[e.key] ?? ""}
+                            onChange={(ev) => setAmount(e, ev.target.value)}
+                          />
+                          <span className="text-[11px] text-muted-foreground">
+                            {deposit >= e.amount
+                              ? "Full amount"
+                              : `₱${(e.amount - deposit).toLocaleString(undefined, { minimumFractionDigits: 2 })} stays undeposited`}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <span className="font-semibold text-foreground whitespace-nowrap">₱{e.amount.toLocaleString()}</span>
-                  </label>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             <div className="flex justify-between items-center text-sm px-1">
               <span className="text-muted-foreground">Total to Deposit</span>
-              <span className="font-bold text-foreground">₱{totalSelected.toLocaleString()}</span>
+              <span className="font-bold text-foreground">{money(totalSelected)}</span>
             </div>
           </>
         )}
@@ -166,7 +261,7 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           {entries.length > 0 && (
-            <Button onClick={handleSubmit} disabled={saving || !bankAccountId || selectedEntries.length === 0}>
+            <Button onClick={handleSubmit} disabled={saving || !bankAccountId || selectedEntries.length === 0 || totalSelected <= 0}>
               {saving ? "Depositing..." : "Confirm Deposit"}
             </Button>
           )}
