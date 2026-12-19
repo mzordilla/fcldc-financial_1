@@ -1,5 +1,5 @@
 import { format, differenceInDays } from "date-fns";
-import { CheckCircle, Pencil, Trash2, Banknote } from "lucide-react";
+import { CheckCircle, Pencil, Trash2, Banknote, HandCoins } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
 function getAgingBucket(dueDateStr, status) {
@@ -20,7 +20,7 @@ const statusStyles = {
   overdue: "bg-destructive/10 text-destructive border-destructive/20",
 };
 
-export default function ClientInvoiceDetails({ rows, onCollect, onEdit, onDelete }) {
+export default function ClientInvoiceDetails({ rows, onCollect, onEdit, onDelete, onApplyCredit }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -62,10 +62,16 @@ export default function ClientInvoiceDetails({ rows, onCollect, onEdit, onDelete
                 <td className="px-4 py-3 text-right text-xs text-primary">
                   <div>₱{(r.amount_paid || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
                   {advanceApplied > 0 && <div className="text-[10px] text-muted-foreground">Advance: ₱{advanceApplied.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>}
+                  {(r.unapplied_credit || 0) > 0 && <div className="text-[10px] text-chart-3">Excess credit: ₱{(r.unapplied_credit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>}
                 </td>
                 <td className="px-4 py-3 text-right text-xs font-bold text-foreground">₱{remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                 <td className="px-4 py-3 text-right">
                   <div className="flex items-center justify-end gap-2">
+                    {(r.unapplied_credit || 0) > 0 && onApplyCredit && (
+                      <button onClick={() => onApplyCredit(r)} className="text-chart-3 hover:opacity-70 transition-opacity" title="Apply excess credit to other billings">
+                        <HandCoins className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {r.status !== "paid" && (
                       <button onClick={() => onCollect(r)} className="text-primary hover:opacity-70 transition-opacity" title="Record Collection">
                         <CheckCircle className="w-3.5 h-3.5" />

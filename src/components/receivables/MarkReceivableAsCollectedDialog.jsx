@@ -11,6 +11,8 @@ import { Progress } from "@/components/ui/progress";
 import { Banknote, CheckCircle2, Upload, X, ImageIcon, FileImage } from "lucide-react";
 
 import MoveAdvanceDialog from "./MoveAdvanceDialog";
+import ExcessAllocationFields from "./ExcessAllocationFields";
+import { applyExcessToReceivables, clampAllocation, distributeExcess, receivableBalance } from "@/lib/applyExcessCredit";
 
 const today = format(new Date(), "yyyy-MM-dd");
 
@@ -28,6 +30,9 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
   const [uploading, setUploading] = useState(false);
   const [uploadingCheck, setUploadingCheck] = useState(false);
   const [movingIndex, setMovingIndex] = useState(null);
+  const [targets, setTargets] = useState([]);
+  const [allocations, setAllocations] = useState({});
+  const [loadingTargets, setLoadingTargets] = useState(false);
 
   const { data: bankAccounts = [] } = useQuery({
     queryKey: ["bankaccounts"],
@@ -50,13 +55,38 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
     }
   }, [receivable]);
 
+  const balanceBefore = receivableBalance(receivable);
+  const collectionAmount = parseFloat(form.amount_collected) || 0;
+  const excess = Math.max(0, collectionAmount - balanceBefore);
+  const hasExcess = excess > 0;
+
+  useEffect(() => {
+    if (!open || !receivable || !hasExcess) { setTargets([]); return; }
+    let cancelled = false;
+    setLoadingTargets(true);
+    base44.entities.Receivable.filter({ client_name: receivable.client_name })
+      .then((rows) => {
+        if (cancelled) return;
+        setTargets(rows
+          .filter(r => r.id !== receivable.id && r.status !== "paid" && receivableBalance(r) > 0)
+          .sort((a, b) => new Date(a.due_date || 0) - new Date(b.due_date || 0)));
+      })
+      .finally(() => { if (!cancelled) setLoadingTargets(false); });
+    return () => { cancelled = true; };
+  }, [open, hasExcess, receivable?.id, receivable?.client_name]);
+
+  useEffect(() => {
+    setAllocations(hasExcess ? distributeExcess(targets, excess) : {});
+  }, [excess, targets, hasExcess]);
+
   if (!receivable) return null;
 
   const totalAmount = receivable.amount || 0;
   const alreadyPaid = receivable.amount_paid || 0;
   const remaining = totalAmount - alreadyPaid;
   const thisCollection = parseFloat(form.amount_collected) || 0;
-  const newTotalPaid = alreadyPaid + thisCollection;
+  const appliedHere = Math.min(thisCollection, remaining);
+  const newTotalPaid = alreadyPaid + appliedHere;
   const paidPct = totalAmount ? Math.min((alreadyPaid / totalAmount) * 100, 100) : 0;
   const history = receivable.payment_history || [];
 
@@ -82,9 +112,23 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
     setSaving(true);
 
     const isUndeposited = form.bank_account_id === "undeposited";
+    const allocationList = targets
+      .map(t => ({ receivable: t, amount: parseFloat(allocations[t.id]) || 0 }))
+      .filter(a => a.amount > 0);
+    const allocatedTotal = allocationList.reduce((sum, a) => sum + a.amount, 0);
+    const leftoverCredit = Math.max(0, excess - allocatedTotal);
+
+    if (allocationList.length > 0) {
+      await applyExcessToReceivables(allocationList, {
+        date: form.collection_date,
+        reference: form.reference,
+        note: `Excess from ${receivable.invoice_number || receivable.project_name || "billing"}`,
+      });
+    }
+
     const newEntry = {
       collection_date: form.collection_date,
-      amount: thisCollection,
+      amount: appliedHere,
       bank_account_id: isUndeposited ? null : form.bank_account_id,
       undeposited: isUndeposited,
       reference: form.reference,
@@ -94,13 +138,14 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
     };
 
     const updatedHistory = [...history, newEntry];
-    const updatedAmountPaid = alreadyPaid + thisCollection;
+    const updatedAmountPaid = alreadyPaid + appliedHere;
     const isFullyPaid = updatedAmountPaid >= totalAmount;
 
     await onConfirm({
       status: isFullyPaid ? "paid" : "partially_paid",
       amount_paid: updatedAmountPaid,
       payment_history: updatedHistory,
+      unapplied_credit: (receivable.unapplied_credit || 0) + leftoverCredit,
     });
 
     // Collection entry: DR Bank (cash in) — reduces AR balance tracked on the receivable record itself
@@ -225,6 +270,12 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
               <CheckCircle2 className="w-4 h-4" />
               This receivable is fully collected.
             </div>
+            {(receivable.unapplied_credit || 0) > 0 && (
+              <div className="flex items-center gap-2 text-chart-3 bg-chart-3/10 rounded-lg px-4 py-3 text-sm font-medium">
+                <Banknote className="w-4 h-4" />
+                ₱{(receivable.unapplied_credit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} excess credit available. Apply it to another billing from the invoice row.
+              </div>
+            )}
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
             </DialogFooter>
@@ -241,9 +292,10 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
                     value={form.amount_collected}
                     onChange={e => setForm(f => ({ ...f, amount_collected: e.target.value }))}
                     placeholder="0.00"
-                    max={remaining}
                   />
-                  <p className="text-xs text-muted-foreground">Max: ₱{remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Balance: ₱{remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })} · excess is applied to other billings
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label>Collection Date</Label>
@@ -339,6 +391,16 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
                 )}
               </div>
 
+              {hasExcess && (
+                <ExcessAllocationFields
+                  excess={excess}
+                  targets={targets}
+                  allocations={allocations}
+                  loading={loadingTargets}
+                  onChange={(id, value) => setAllocations(prev => clampAllocation(targets, prev, excess, id, value))}
+                />
+              )}
+
               {/* Preview */}
               {thisCollection > 0 && (
                 <div className="bg-muted/40 rounded-lg px-4 py-3 text-sm space-y-1">
@@ -346,6 +408,12 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
                     <span className="text-muted-foreground">After this collection</span>
                     <span className="font-semibold">₱{newTotalPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })} / ₱{totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
+                  {hasExcess && (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Excess received</span>
+                      <span className="font-semibold text-chart-3">₱{excess.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Status</span>
                     <span className={`font-semibold ${newTotalPaid >= totalAmount ? "text-primary" : "text-chart-3"}`}>

@@ -46,6 +46,11 @@
       "default": 0,
       "description": "Amount paid or credited against the receivable"
     },
+    "unapplied_credit": {
+      "type": "number",
+      "default": 0,
+      "description": "Excess collection received beyond this billing that has not yet been applied to other receivables of the same client"
+    },
     "due_date": {
       "type": "string",
       "format": "date",
@@ -85,6 +90,10 @@
           "is_advance_payment": {
             "type": "boolean",
             "description": "Whether this entry applies an advance payment already received"
+          },
+          "is_excess_credit": {
+            "type": "boolean",
+            "description": "Whether this entry is an excess collection applied from another billing of the same client"
           },
           "receipt_url": {
             "type": "string",

@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import AddFormDialog from "../components/shared/AddFormDialog";
 import ReceivableFormDialog from "../components/receivables/ReceivableFormDialog";
 import MarkReceivableAsCollectedDialog from "../components/receivables/MarkReceivableAsCollectedDialog";
+import ApplyExcessCreditDialog from "../components/receivables/ApplyExcessCreditDialog";
 import StatementOfAccountPDF from "../components/receivables/StatementOfAccountPDF";
 import ClientInvoiceDetails from "../components/receivables/ClientInvoiceDetails";
 import BillingCycles from "./BillingCycles";
@@ -127,6 +128,7 @@ export default function Receivables() {
   const [showAdd, setShowAdd] = useState(false);
   const [editingR, setEditingR] = useState(null);
   const [collectingR, setCollectingR] = useState(null);
+  const [creditR, setCreditR] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
   const [purposeFilter, setPurposeFilter] = useState("all");
   const [activeTab, setActiveTab] = useState("project-receivables");
@@ -379,6 +381,7 @@ export default function Receivables() {
                           onCollect={setCollectingR}
                           onEdit={setEditingR}
                           onDelete={(id) => deleteMutation.mutate(id)}
+                          onApplyCredit={setCreditR}
                         />
                       )}
                     </div>
@@ -430,6 +433,12 @@ export default function Receivables() {
         onOpenChange={(v) => { if (!v) setCollectingR(null); }}
         receivable={collectingR}
         onConfirm={(data) => markCollected(collectingR, data)}
+      />
+      <ApplyExcessCreditDialog
+        open={!!creditR}
+        onOpenChange={(v) => { if (!v) setCreditR(null); }}
+        receivable={creditR}
+        onApplied={() => queryClient.invalidateQueries({ queryKey: ["receivables"] })}
       />
         </TabsContent>
 
