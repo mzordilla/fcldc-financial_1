@@ -10,6 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress";
 import { Banknote, CheckCircle2, Upload, X, ImageIcon, FileImage } from "lucide-react";
 
+import MoveAdvanceDialog from "./MoveAdvanceDialog";
+
 const today = format(new Date(), "yyyy-MM-dd");
 
 export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, receivable, onConfirm }) {
@@ -25,6 +27,7 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadingCheck, setUploadingCheck] = useState(false);
+  const [movingIndex, setMovingIndex] = useState(null);
 
   const { data: bankAccounts = [] } = useQuery({
     queryKey: ["bankaccounts"],
@@ -172,7 +175,14 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
                         </div>
                       </div>
                     </div>
-                    <span className="font-semibold text-primary">₱{(h.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <div className="flex items-center gap-2">
+                      {h.is_advance_payment && (
+                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => setMovingIndex(i)}>
+                          Move to another billing
+                        </Button>
+                      )}
+                      <span className="font-semibold text-primary">₱{(h.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
                   </div>
                   {(h.receipt_url || h.check_image_url) && (
                     <div className="grid grid-cols-2 gap-2">
@@ -199,6 +209,14 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
             </div>
           </div>
         )}
+
+        <MoveAdvanceDialog
+          open={movingIndex !== null}
+          onOpenChange={(v) => { if (!v) setMovingIndex(null); }}
+          receivable={receivable}
+          entryIndex={movingIndex}
+          onMoved={() => onOpenChange(false)}
+        />
 
         {/* Fully paid state */}
         {remaining <= 0 ? (
