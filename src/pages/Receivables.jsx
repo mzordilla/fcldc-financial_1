@@ -11,6 +11,8 @@ import AddFormDialog from "../components/shared/AddFormDialog";
 import ReceivableFormDialog from "../components/receivables/ReceivableFormDialog";
 import MarkReceivableAsCollectedDialog from "../components/receivables/MarkReceivableAsCollectedDialog";
 import ApplyExcessCreditDialog from "../components/receivables/ApplyExcessCreditDialog";
+import ApplyClientCreditDialog from "../components/receivables/ApplyClientCreditDialog";
+import { availableCredit } from "@/lib/applyExcessCredit";
 import StatementOfAccountPDF from "../components/receivables/StatementOfAccountPDF";
 import ClientInvoiceDetails from "../components/receivables/ClientInvoiceDetails";
 import BillingCycles from "./BillingCycles";
@@ -129,6 +131,7 @@ export default function Receivables() {
   const [editingR, setEditingR] = useState(null);
   const [collectingR, setCollectingR] = useState(null);
   const [creditR, setCreditR] = useState(null);
+  const [creditClient, setCreditClient] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
   const [purposeFilter, setPurposeFilter] = useState("all");
   const [activeTab, setActiveTab] = useState("project-receivables");
@@ -220,6 +223,13 @@ export default function Receivables() {
   const totalBilled = categoryReceivables.reduce((s, r) => s + (r.amount || 0), 0);
   const totalCollected = categoryReceivables.reduce((s, r) => s + (r.amount_paid || 0), 0);
   const collectionEfficiency = totalBilled > 0 ? ((totalCollected / totalBilled) * 100) : 0;
+
+  // Credit each client still holds from over-collected billings
+  const clientCreditMap = {};
+  categoryReceivables.forEach(r => {
+    const key = r.client_name || "No Client";
+    clientCreditMap[key] = (clientCreditMap[key] || 0) + availableCredit(r);
+  });
 
   // Group by client
   const clientMap = {};
@@ -351,7 +361,18 @@ export default function Receivables() {
                             <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform shrink-0 ${isExpanded ? "" : "-rotate-90"}`} />
                             <div className="min-w-0">
                               <h3 className="text-base font-semibold text-foreground truncate">{client}</h3>
-                              <p className="text-xs text-muted-foreground mt-0.5">{count} invoice{count > 1 ? "s" : ""} · ₱{total.toLocaleString(undefined, { minimumFractionDigits: 2 })} outstanding</p>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <p className="text-xs text-muted-foreground">{count} invoice{count > 1 ? "s" : ""} · ₱{total.toLocaleString(undefined, { minimumFractionDigits: 2 })} outstanding</p>
+                                {(clientCreditMap[client] || 0) > 0 && (
+                                  <span
+                                    role="button"
+                                    className="text-[11px] font-semibold text-chart-3 bg-chart-3/10 rounded-full px-2 py-0.5 hover:bg-chart-3/20 transition-colors"
+                                    onClick={(e) => { e.stopPropagation(); setCreditClient(client); }}
+                                  >
+                                    ₱{clientCreditMap[client].toLocaleString(undefined, { minimumFractionDigits: 2 })} credit
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           {!isLongTerm && <>
@@ -438,6 +459,12 @@ export default function Receivables() {
         open={!!creditR}
         onOpenChange={(v) => { if (!v) setCreditR(null); }}
         receivable={creditR}
+        onApplied={() => queryClient.invalidateQueries({ queryKey: ["receivables"] })}
+      />
+      <ApplyClientCreditDialog
+        open={!!creditClient}
+        onOpenChange={(v) => { if (!v) setCreditClient(null); }}
+        clientName={creditClient}
         onApplied={() => queryClient.invalidateQueries({ queryKey: ["receivables"] })}
       />
         </TabsContent>
