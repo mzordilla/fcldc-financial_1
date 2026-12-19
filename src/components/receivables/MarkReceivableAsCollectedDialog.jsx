@@ -122,6 +122,7 @@ export default function MarkReceivableAsCollectedDialog({ open, onOpenChange, re
       await applyExcessToReceivables(allocationList, {
         date: form.collection_date,
         reference: form.reference,
+        bankAccountId: isUndeposited ? "" : form.bank_account_id,
         note: `Excess from ${receivable.invoice_number || receivable.project_name || "billing"}`,
       });
     }

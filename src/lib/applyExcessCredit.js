@@ -6,7 +6,14 @@ export function receivableBalance(receivable) {
 
 // Applies excess collection amounts onto other open billings of the same client.
 // Each allocation becomes a payment entry on the target receivable.
-export async function applyExcessToReceivables(allocations, { date, reference = "", note = "" }) {
+// Bank account the billing's latest real collection was deposited to ("" when still undeposited).
+export function sourceBank(receivable) {
+  const last = [...(receivable?.payment_history || [])].reverse().find((h) => !h.is_advance_payment && !h.is_excess_credit);
+  return last?.bank_account_id || "";
+}
+
+// bankAccountId is where the excess money was already deposited, so it is not counted again as undeposited.
+export async function applyExcessToReceivables(allocations, { date, reference = "", note = "", bankAccountId = "" }) {
   for (const { receivable, amount } of allocations) {
     const balance = receivableBalance(receivable);
     const applied = Math.min(amount || 0, balance);
@@ -23,6 +30,7 @@ export async function applyExcessToReceivables(allocations, { date, reference = 
           amount: applied,
           reference,
           notes: note,
+          bank_account_id: bankAccountId,
           is_excess_credit: true,
         },
       ],
@@ -66,6 +74,7 @@ export async function applyClientCredit({ sources, allocations, date, reference 
     if (applied <= 0) continue;
 
     const from = [];
+    let bankAccountId = "";
     let left = applied;
     for (const src of pool) {
       if (left <= 0) break;
@@ -74,6 +83,7 @@ export async function applyClientCredit({ sources, allocations, date, reference 
       src.remaining -= take;
       src.taken += take;
       left -= take;
+      if (from.length === 0) bankAccountId = sourceBank(src.receivable);
       from.push(src.receivable.invoice_number || src.receivable.project_name || "credit");
     }
     if (left > 0) continue;
@@ -89,6 +99,7 @@ export async function applyClientCredit({ sources, allocations, date, reference 
           amount: applied,
           reference,
           notes: `${note} from ${[...new Set(from)].join(", ")}`,
+          bank_account_id: bankAccountId,
           is_excess_credit: true,
         },
       ],

@@ -5,7 +5,7 @@ import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import ExcessAllocationFields from "./ExcessAllocationFields";
-import { applyExcessToReceivables, clampAllocation, distributeExcess, receivableBalance } from "@/lib/applyExcessCredit";
+import { applyExcessToReceivables, clampAllocation, distributeExcess, receivableBalance, sourceBank } from "@/lib/applyExcessCredit";
 
 const today = format(new Date(), "yyyy-MM-dd");
 
@@ -49,6 +49,7 @@ export default function ApplyExcessCreditDialog({ open, onOpenChange, receivable
     setSaving(true);
     await applyExcessToReceivables(allocationList, {
       date: today,
+      bankAccountId: sourceBank(receivable),
       note: `Excess credit from ${receivable.invoice_number || receivable.project_name || "billing"}`,
     });
     const fresh = await base44.entities.Receivable.get(receivable.id);
