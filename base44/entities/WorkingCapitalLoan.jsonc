@@ -53,6 +53,10 @@
           "amount": {
             "type": "number"
           },
+          "undeposited_amount": {
+            "type": "number",
+            "description": "Portion of an availment's proceeds still in Undeposited Collections, not yet deposited to a bank account"
+          },
           "reference": {
             "type": "string"
           },

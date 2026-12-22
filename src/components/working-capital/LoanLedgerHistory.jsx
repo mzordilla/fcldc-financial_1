@@ -18,7 +18,7 @@ export default function LoanLedgerHistory({ loan }) {
           {entries.map((entry, index) => {
             const availment = entry.entry_type === "availment";
             return <div key={`${entry.entry_date}-${index}`} className="flex items-center justify-between gap-4 px-3 py-2 text-xs">
-              <div className="flex min-w-0 items-center gap-2">{availment ? <ArrowUpRight className="h-4 w-4 text-destructive" /> : <ArrowDownLeft className="h-4 w-4 text-primary" />}<div className="min-w-0"><p className="font-semibold capitalize">{entry.entry_type}</p><p className="truncate text-muted-foreground">{entry.entry_date ? format(new Date(entry.entry_date), "MMM d, yyyy") : "—"}{entry.reference ? ` · ${entry.reference}` : ""}{entry.notes ? ` · ${entry.notes}` : ""}</p></div></div>
+              <div className="flex min-w-0 items-center gap-2">{availment ? <ArrowUpRight className="h-4 w-4 text-destructive" /> : <ArrowDownLeft className="h-4 w-4 text-primary" />}<div className="min-w-0"><p className="font-semibold capitalize">{entry.entry_type}</p><p className="truncate text-muted-foreground">{entry.entry_date ? format(new Date(entry.entry_date), "MMM d, yyyy") : "—"}{entry.reference ? ` · ${entry.reference}` : ""}{entry.undeposited_amount > 0 ? ` · ${money(entry.undeposited_amount)} undeposited` : ""}{entry.notes ? ` · ${entry.notes}` : ""}</p></div></div>
               <span className={availment ? "font-bold text-destructive" : "font-bold text-primary"}>{availment ? "+" : "−"}{money(entry.amount)}</span>
             </div>;
           })}

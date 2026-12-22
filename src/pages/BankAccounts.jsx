@@ -151,8 +151,14 @@ export default function BankAccounts() {
   });
   const undepositedAdvances = advances.reduce((t, a) => t + (a.collections || []).filter(c => !c.bank_account_id || c.bank_account_id === "undeposited").reduce((s, c) => s + (c.amount || 0), 0), 0);
 
-  // Calculate undeposited collections (payments without bank_account_id)
-  const undepositedCollections = undepositedAdvances + receivables.reduce((total, rec) => {
+  const { data: loans = [] } = useQuery({
+    queryKey: ["workingcapitalloans", "undeposited"],
+    queryFn: () => base44.entities.WorkingCapitalLoan.list("-created_date", 500)
+  });
+  const undepositedLoans = loans.reduce((t, l) => t + (l.ledger_entries || []).reduce((s, e) => s + (e.undeposited_amount || 0), 0), 0);
+
+  // Calculate undeposited collections (payments without bank_account_id, plus undeposited loan proceeds)
+  const undepositedCollections = undepositedAdvances + undepositedLoans + receivables.reduce((total, rec) => {
     const undeposited = (rec.payment_history || []).reduce((sum, payment) => {
       if (!payment.is_advance_payment && (!payment.bank_account_id || payment.bank_account_id === "")) {
         return sum + (payment.amount || 0);
@@ -322,6 +328,7 @@ export default function BankAccounts() {
 
       <DepositUndepositedDialog
         advances={advances}
+        loans={loans}
         open={showDeposit}
         onOpenChange={setShowDeposit}
         receivables={receivables}
@@ -330,6 +337,8 @@ export default function BankAccounts() {
           setShowDeposit(false);
           queryClient.invalidateQueries({ queryKey: ["receivables_undeposited"] });
           queryClient.invalidateQueries({ queryKey: ["advances_undeposited"] });
+          queryClient.invalidateQueries({ queryKey: ["workingcapitalloans"] });
+          queryClient.invalidateQueries({ queryKey: ["bankaccounts"] });
           queryClient.invalidateQueries({ queryKey: ["transactions"] });
         }}
       />

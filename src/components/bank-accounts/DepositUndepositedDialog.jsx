@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 const money = (n) => `₱${(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 
-export default function DepositUndepositedDialog({ open, onOpenChange, receivables, advances = [], bankAccounts, onDone }) {
+export default function DepositUndepositedDialog({ open, onOpenChange, receivables, advances = [], loans = [], bankAccounts, onDone }) {
   const [bankAccountId, setBankAccountId] = useState("");
   const [selected, setSelected] = useState({});
   const [amounts, setAmounts] = useState({});
@@ -42,8 +42,15 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
         }
       });
     });
+    loans.forEach((l) => {
+      (l.ledger_entries || []).forEach((entry, idx) => {
+        if (entry.undeposited_amount > 0) {
+          list.push({ key: `loan-${l.id}-${idx}`, loanId: l.id, entryIndex: idx, client_name: l.creditor, invoice_number: "Loan availment", amount: entry.undeposited_amount, collection_date: entry.entry_date, reference: entry.reference });
+        }
+      });
+    });
     return list;
-  }, [receivables, advances]);
+  }, [receivables, advances, loans]);
 
   const depositOf = (e) => Math.min(parseFloat(amounts[e.key]) || 0, e.amount || 0);
   const selectedEntries = entries.filter((e) => selected[e.key]);
@@ -128,8 +135,27 @@ export default function DepositUndepositedDialog({ open, onOpenChange, receivabl
       await base44.entities.CustomerAdvance.update(advanceId, { collections: nextCols });
     }
 
+    // Loan proceeds: booked as a fund transfer so they reach the bank without counting as revenue.
+    for (const e of selectedEntries.filter((x) => x.loanId && depositOf(x) > 0)) {
+      const deposit = depositOf(e);
+      const loan = await base44.entities.WorkingCapitalLoan.get(e.loanId);
+      await base44.entities.WorkingCapitalLoan.update(e.loanId, {
+        ledger_entries: loan.ledger_entries.map((entry, i) => i === e.entryIndex ? { ...entry, undeposited_amount: (entry.undeposited_amount || 0) - deposit } : entry),
+      });
+      await base44.entities.Transaction.create({
+        description: `Deposit — ${e.client_name} (Loan availment)${e.reference ? ` · ${e.reference}` : ""}`,
+        amount: deposit,
+        type: "income",
+        category: "fund_transfer",
+        chart_of_account: "Cash and Cash Equivalents",
+        bank_account_id: bankAccountId,
+        date: today,
+        status: "completed",
+      });
+    }
+
     const byReceivable = {};
-    selectedEntries.filter((e) => !e.advanceId).forEach((e) => {
+    selectedEntries.filter((e) => !e.advanceId && !e.loanId).forEach((e) => {
       if (!byReceivable[e.receivableId]) byReceivable[e.receivableId] = [];
       byReceivable[e.receivableId].push(e);
     });
